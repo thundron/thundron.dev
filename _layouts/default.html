@@ -7,31 +7,28 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
-    <link href="https://fonts.googleapis.com/css2?family=VT323&amp;display=swap" rel="stylesheet">
-    
-    <style>
-      .vt323 {
-        font-size: 20px;
-        font-family: monospace;
-        font-weight: 400;
-        font-style: normal;
-      }
-    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
 
     <script defer data-domain="thundron.dev" src="https://plausible.io/js/script.js"></script>
     <script src="https://cdn.metricalp.com/event/metricalp.js" data-tid="mam177" defer></script>
 
     {% seo %}
-    <link rel="stylesheet" href="{{ "/assets/css/style.css?v=" | append: site.github.build_revision | relative_url }}">
+    <link rel="stylesheet" href="{{ "/assets/css/site.css?v=" | append: site.github.build_revision | relative_url }}">
     {% include head-custom.html %}
   </head>
   <body>
-    <div class="container-lg px-3 my-5 markdown-body vt323">
-    <div class="container-lg px-3 my-5 vt323">
-      {% include navigation.html %}
+    {% include navigation.html %}
+    <main class="site-main">
       {{ content }}
-    </div>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/anchor-js/4.1.0/anchor.min.js" integrity="sha256-lZaRhKri35AyJSypXXs4o6OPFTbTmUoltBbDCbdzegg=" crossorigin="anonymous"></script>
-    <script>anchors.add();</script>
+    </main>
+    <footer class="site-footer">
+      <div class="site-footer-inner">
+        <span class="site-footer-brand">thundron.dev</span>
+        <span class="site-footer-links">
+          <a href="https://github.com/thundron" target="_blank" rel="noopener">GitHub</a>
+          <a href="/feed.xml">RSS</a>
+        </span>
+      </div>
+    </footer>
   </body>
 </html>

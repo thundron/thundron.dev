@@ -1,3 +1,20 @@
-<nav id="header-menu" style="text-align:right;">
-  <a href="/">About</a> | <a href="/papers/">Papers</a> | <a href="/notes">Notes</a>
-</nav>
+{%- assign is_about = false -%}
+{%- assign is_papers = false -%}
+{%- assign is_notes = false -%}
+{%- if page.url == "/" or page.url == "/index.html" -%}
+  {%- assign is_about = true -%}
+{%- elsif page.url contains "/papers" -%}
+  {%- assign is_papers = true -%}
+{%- elsif page.url contains "/notes" or page.layout == "post" -%}
+  {%- assign is_notes = true -%}
+{%- endif -%}
+<header class="site-topbar">
+  <div class="site-topbar-inner">
+    <a class="site-brand" href="/">thundron.dev</a>
+    <nav class="site-nav" aria-label="Primary">
+      <a href="/"{% if is_about %} class="active" aria-current="page"{% endif %}>About</a>
+      <a href="/papers/"{% if is_papers %} class="active" aria-current="page"{% endif %}>Papers</a>
+      <a href="/notes"{% if is_notes %} class="active" aria-current="page"{% endif %}>Notes</a>
+    </nav>
+  </div>
+</header>

@@ -94,6 +94,10 @@
         color: var(--text);
       }
 
+      .site-nav a.active {
+        font-weight: 500;
+      }
+
       .paper-shell {
         max-width: 1120px;
         margin: 0 auto;
@@ -552,16 +556,7 @@
     </style>
   </head>
   <body>
-    <header class="site-topbar">
-      <div class="site-topbar-inner">
-        <a class="site-brand" href="/">thundron.dev</a>
-        <nav class="site-nav">
-          <a href="/">About</a>
-          <a href="/papers/" class="active">Papers</a>
-          <a href="/notes">Notes</a>
-        </nav>
-      </div>
-    </header>
+    {% include navigation.html %}
 
     <div class="paper-shell">
       <aside class="paper-toc" aria-label="Table of contents">

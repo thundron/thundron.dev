@@ -6,8 +6,6 @@ categories: [programming, cpp]
 tags: [clang-tidy, tooling, static-analysis]
 ---
 
-# clang-tidy, y u so bad?
-
 If you've ever watched `clang++` compile your code without issues, then run `clang-tidy` only to get:
 
 ```
@@ -19,6 +17,7 @@ and been left scratching your head in confusion...
 Welcome to the club.
 
 ## What's going on?
+
 <pre class="mermaid">
   graph TD;
     A["User Code"] --> B{"clang++ Driver"};

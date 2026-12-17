@@ -6,13 +6,12 @@ categories: [programming, cpp]
 tags: [memory-safety, systems-programming]
 ---
 
-# Memory safe C++: memory leaks
-
 *"It's not how big it is, it's how you use it"*
 
 One of the hot topics since Rust started increasingly gaining popularity in the last year or so, and arguably the reason for that, is that [C++ is a memory unsafe programming language](https://www.whitehouse.gov/wp-content/uploads/2024/02/Final-ONCD-Technical-Report.pdf).
 In this article, we will explore one of the culprits of this statement: memory leaks. We will discuss different techniques for managing memory in C++ and provide examples of how to use these techniques to avoid memory leaks in your own code.
 There's more to be said around memory safety of course as leaks are just a small part of it, but by following these best practices you can start ensuring that your C++ code doesn't start dripping around, leaving unwanted puddles in your electricity-filled building.
+
 ## Understanding Memory Leaks
 
 A memory leak occurs when memory is allocated on the heap but not freed before it is needed again by the system, or after its usage is no longer necessary.

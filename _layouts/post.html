@@ -2,6 +2,27 @@
 layout: default
 ---
 
-<article>
-  {{ content }}
+<article class="post-article">
+  <header class="post-header">
+    <p class="post-meta">
+      <time datetime="{{ page.date | date_to_xmlschema }}">{{ page.date | date: "%B %-d, %Y" }}</time>
+    </p>
+    <h1 class="post-title">{{ page.title | escape }}</h1>
+    {% if page.tags and page.tags.size > 0 %}
+    <div class="entry-tags">
+      {% for tag in page.tags %}
+      <span class="tag-pill">{{ tag }}</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </header>
+
+  <div class="post-content">
+    {{ content }}
+  </div>
+
+  <footer class="post-footer">
+    <a href="/notes">&larr; All notes</a>
+    <a href="/">About</a>
+  </footer>
 </article>
