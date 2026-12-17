@@ -1,0 +1,450 @@
+---
+layout: paper
+title: "Tiny Logs, Disposable State: Live Failover for Interactive Peer-to-Peer Workloads"
+description: "Formal preprint presenting the tiny-log, disposable-state architecture across DoomSwarm (35 Hz remote rendering) and swarm-inference (distributed LLM serving), evaluated in single-host emulation and across eight physical hosts on three continents over public HyperDHT."
+citation_title: "Tiny Logs, Disposable State: Live Failover for Interactive Peer-to-Peer Workloads"
+citation_author: "Ambrosi, Lorenzo Alberto Maria"
+citation_date: "2026/12/17"
+citation_online_date: "2026/12/17"
+citation_pdf_url: "https://thundron.dev/papers/tiny-logs-disposable-state.pdf"
+---
+
+<header class="paper-header">
+  <p class="paper-kicker">Preprint &middot; December 2026 &middot; 8 Pages</p>
+  <h1 class="paper-title">Tiny Logs, Disposable State: Live Failover for Interactive Peer-to-Peer Workloads</h1>
+  <p class="paper-author"><strong>Lorenzo Alberto Maria Ambrosi</strong></p>
+  <p class="paper-affil">Independent Researcher &middot; <a href="mailto:la@thundron.dev">la@thundron.dev</a></p>
+  <div class="paper-actions">
+    <a class="paper-btn paper-btn-primary" href="/papers/tiny-logs-disposable-state.pdf">Download PDF (8 pages)</a>
+    <a class="paper-btn" href="https://github.com/thundron/doom-distributed-rendering" target="_blank" rel="noopener">DoomSwarm Code</a>
+    <a class="paper-btn" href="https://github.com/thundron/swarm-inference" target="_blank" rel="noopener">swarm-inference Code</a>
+    <a class="paper-btn" href="#bibtex">Cite (BibTeX)</a>
+  </div>
+</header>
+
+<section class="paper-abstract" aria-labelledby="sec-abstract">
+  <h2 id="sec-abstract" data-toc="Abstract">Abstract</h2>
+  <p>
+    Interactive distributed applications maintain large per-session runtime state, which usually ties each session to a single host or coordinator. A remote game renderer produces tens of kilobytes per frame at 35 Hz, and a distributed large language model (LLM) server accumulates hundreds of megabytes of key&ndash;value (KV) cache. Across two peer-to-peer systems we built, <span class="sc">DoomSwarm</span> (35 Hz Freedoom rendering over LAN TCP and HyperDHT) and <code>swarm-inference</code> (distributed LLM inference with quorum-fenced failover), the authoritative state-transition log is orders of magnitude smaller than that runtime state: 9&ndash;26 B/tic vs. 64.8 KB/frame in <span class="sc">DoomSwarm</span>, and 256 B&ndash;6.1 KB of committed token IDs (4 B/token) vs. 30&ndash;565 MB of active KV cache in <code>swarm-inference</code> (2,500&times; to 118,000&times;).
+  </p>
+  <p>
+    We describe this shared structure as the <em>tiny-log, disposable-state</em> design: replicate only an append-only, epoch-fenced transition log across a quorum; treat derived runtime state as checked, disposable caches that can be pre-staged or dropped without losing the session; separate active <em>serving</em> from spare <em>protection</em> during admission; and keep clients out of worker roles while using local compute to mask reduced wire resolution or jitter. We evaluate both systems in controlled single-host Docker/<code>tc netem</code> benchmarks and across eight physical hosts in Europe, North America, and Asia (Apple Metal, NVIDIA CUDA, and six GCP VMs over public HyperDHT with no open inbound ports). Under single-host emulation, pre-staged cutover lowers median frame latency 23.6&times; (104.7 &rarr; 4.4 ms) in <span class="sc">DoomSwarm</span> and worst inter-token failover gap 7.8&times; (1,652 &rarr; 211 ms) in <code>swarm-inference</code>; both survive simultaneous <code>SIGKILL</code> of worker, coordinator, and voter via three-voter quorums (100.7 ms to resume in <span class="sc">DoomSwarm</span>, including cold worker startup and 0.75 ms log replay; 133.5 ms to the first new Gemma 2 9B token in <code>swarm-inference</code>). Over the physical three-continent WAN, <span class="sc">DoomSwarm</span> holds 35 Hz cross-architecture (<code>arm64</code>/<code>x86_64</code>) rendering inside Europe (21.8 ms, zero misses) and recovers live transatlantic sessions from 119.8 ms (60/60 misses) to 21.5 ms (60/60 on-time, exact frame match); <code>swarm-inference</code> fails over a live Gemma 2 9B decode from killed local Metal processes to remote CUDA at epoch 2 with zero replaced tokens despite backend floating-point drift. We also document five negative results, including a 25&ndash;31&times; throughput drop when per-token voter RPCs dial unpooled overlay connections behind cloud NAT.
+  </p>
+</section>
+
+<h2 id="sec-intro">1 Introduction</h2>
+
+<p>
+  Running stateful interactive workloads across heterogeneous peer-to-peer (P2P) machines makes fault recovery hard. When a peer crashes, is preempted, or hits a latency spike, the user's session should continue rather than restart. Most cloud serving and remote rendering deployments either keep authoritative session state inside a single coordinator or hosting provider (a <em>landlord</em>, in the terminology of Maraschi and Collina <a class="cite" href="#ref-7">[7]</a>), or migrate large runtime state such as GPU KV caches across fast datacenter fabrics <a class="cite" href="#ref-14">[14</a>, <a class="cite" href="#ref-10">10]</a>. On slower, unreliable wide-area P2P links, both designs struggle: losing the state-owning host drops active sessions, and transferring hundreds of megabytes of live state stalls interactive streams for seconds.
+</p>
+
+<p>This paper examines a common architecture that appeared across two unrelated P2P systems we built and benchmarked:</p>
+
+<ul>
+  <li><strong><span class="sc">DoomSwarm</span>:</strong> a multi-user Freedoom renderer running at 35 Hz that splits rasterization across worker containers over direct LAN TCP and public HyperDHT, supports warm shadow spares and candidate racing, and upscales downsampled tiles in a standalone WebGL2 HTML/Electron client using FSR 3-style shaders and optical flow.</li>
+  <li><strong><code>swarm-inference</code>:</strong> a distributed LLM inference runtime separating pure clients from model providers, backed by SQLite epoch voters, verified KV snapshots, replay-aware admission control, and idempotent tool execution.</li>
+</ul>
+
+<p>
+  The two workloads share no code and run very different compute kernels (fixed-point 2.5D software rasterization vs. autoregressive transformer inference). Yet both encountered the same operational problems (straggler stalls, multi-second cold recovery, coordinator single points of failure, and clients unwilling to act as servers) and converged on the same split between a small authoritative log and disposable runtime state.
+</p>
+
+<p>
+  In both systems, megabyte-scale runtime state is a derived cache of a small append-only log. One single-player Freedoom tic takes 9 B of input (26 B for four players, or 3.3 MB/hour), while one 320&times;200 indexed frame takes 64,768 B (7,196&times; larger). One committed LLM token ID takes 4 B (6.1 KB at 1,536 tokens), while the KV snapshot for that same prefix in Inkling 2 Mini (a Q8-quantized MoE GGUF model running on a native <code>llama.cpp</code> runtime) takes 564.6 MB (91,888&times; larger). Replicating, fencing, and replaying the small log is cheap enough to distribute across independent nodes rather than trusting one host. Materialized state remains valuable as an accelerator (<a href="#sec-eval">&sect;5</a>), but losing or rejecting it never corrupts or kills a session.
+</p>
+
+<p><span class="lead-in">Contributions.</span> We make four contributions:</p>
+
+<ol>
+  <li><strong>A shared design pattern</strong> (<a href="#sec-pattern">&sect;2</a>) stated as four invariants: a small transition log as the sole record, checked disposable caches, epoch-fenced handoff separating <em>serving</em> from <em>protected</em> states, and client role isolation with edge compensation.</li>
+  <li><strong>Two open-source systems</strong> (<a href="#sec-doom">&sect;3</a>, <a href="#sec-swarm">&sect;4</a>) implementing these mechanisms for 35 Hz remote rendering and autoregressive LLM serving.<sup><a href="#fn-1">1</a></sup></li>
+  <li><strong>Controlled and physical WAN measurements</strong> (<a href="#sec-eval">&sect;5</a>, <a href="#sec-wan">&sect;6</a>) spanning reproducible single-host Docker/<code>tc netem</code> sweeps and live three-continent HyperDHT runs that verify frame-by-frame <code>arm64</code>/<code>x86_64</code> equality and live Metal-to-CUDA failover under process kills.</li>
+  <li><strong>Five negative results and scope limits</strong> (<a href="#sec-negatives">&sect;7</a>, <a href="#sec-limits">&sect;9</a>) showing where speculative decoding, cold migration, expert prefetch, synchronous tile splits, and unpooled overlay RPCs degrade latency or throughput.</li>
+</ol>
+
+<p class="footnote" id="fn-1">
+  <sup>1</sup> Reference codebases: <a href="https://github.com/thundron/doom-distributed-rendering" target="_blank" rel="noopener">github.com/thundron/doom-distributed-rendering</a> and <a href="https://github.com/thundron/swarm-inference" target="_blank" rel="noopener">github.com/thundron/swarm-inference</a>.
+</p>
+
+<p>
+  <span class="lead-in">Scope.</span> We evaluate both systems in two separate tiers: single-host emulation (<a href="#sec-eval">&sect;5</a>) running compiled binaries over local sockets with Linux <code>tc netem</code> to isolate individual mechanisms, and an eight-host physical WAN deployment across three continents (<a href="#sec-wan">&sect;6</a>) to test internet routing, cloud NAT traversal, and mixed hardware. Both tiers still represent a controlled testbed rather than an open adversarial internet deployment (<a href="#sec-limits">&sect;9</a>).
+</p>
+
+<figure class="paper-figure" id="fig-arch">
+  <img src="/papers/assets/fig1_architecture.png" alt="Architecture diagram of the tiny-log, disposable-state design showing Authoritative Tiny Log, Disposable Compute and Caches, Edge Client, and Shared Invariants I1 through I4">
+  <figcaption>
+    <strong>Figure 1:</strong> The <strong>tiny-log, disposable-state</strong> architecture in <span class="sc">DoomSwarm</span> and <code>swarm-inference</code>. Replicating and epoch-fencing <em>L</em> eliminates single-host state ownership; derived state <em>S<sub>t</sub></em> = <em>F</em>(<em>B</em>, <em>L</em>) acts only as a checked cache; clients stay out of worker roles and mask wire downsampling or jitter locally.
+  </figcaption>
+</figure>
+
+<h2 id="sec-pattern">2 Tiny-Log, Disposable-State Design</h2>
+
+<p>
+  State machine replication (SMR) <a class="cite" href="#ref-13">[13]</a> shows that deterministic replicas starting from the same initial state and running the same ordered inputs stay in sync. Interactive distributed systems rarely apply active SMR directly across wide-area peers because duplicating compute (such as GPU inference) is costly, execution can diverge across hardware, wide-area consensus adds latency on the hot path, and rebuilding large working state from scratch is slow; designs therefore typically pin authoritative state to live worker memory.
+</p>
+
+<p>
+  <a href="#fig-arch">Figure 1</a> shows the opposite split. We model an interactive session using three components: a pinned immutable base <em>B</em> (content-addressed code and static assets or weights), an append-only transition log <em>L</em><sub>1..<em>t</em></sub> = [<em>r</em><sub>1</sub>, &hellip;, <em>r<sub>t</sub></em>] of small committed records, and derived runtime state <em>S<sub>t</sub></em> = <em>F</em>(<em>B</em>, <em>L</em><sub>1..<em>t</em></sub>) where |<em>L</em><sub>1..<em>t</em></sub>| &ll; |<em>S<sub>t</sub></em>|. The design rests on four invariants:
+</p>
+
+<p>
+  <span class="lead-in">I1: A tiny ordered transition log is the sole record.</span> Every durable fact about a session is contained in (<em>B</em>, <em>L</em><sub>1..<em>t</em></sub>). Replaying <em>L</em><sub>1..<em>t</em></sub> against <em>B</em> reproduces <em>S<sub>t</sub></em> and all prior committed outputs. When individual steps can be stochastic, the log records the <em>committed transition outcome</em> rather than re-running random choices during replay, so recovery never alters previously acknowledged output.
+</p>
+
+<p>
+  <span class="lead-in">I2: Materialized state is a checked, disposable cache.</span> Large derived artifacts <em>S<sub>t</sub></em> exist only to avoid recomputation. Before any cached or migrated state is used, it must pass provenance and integrity checks binding it to the base pin <em>B</em>, runtime build, active epoch, log position, and payload digest. If a cache fails validation or disappears with a crashed peer, the system drops it and falls back to replaying <em>L</em><sub>1..<em>t</em></sub> or switching to another replica without corrupting output.
+</p>
+
+<p>
+  <span class="lead-in">I3: Epoch-fenced handoff and <em>Serving &ne; Protected</em>.</span> Fault tolerance must handle two distinct failure points: <em>compute workers</em> holding disposable state <em>S<sub>t</sub></em>, and <em>coordinators</em> (gateways or sequencers) advancing <em>L</em>. Replacing a compute worker requires only log replay or a warm spare. Eliminating a single coordinator requires monotonic epochs fenced by a replicated log or voter quorum so a deposed coordinator cannot commit after failover. In both cases, <em>resuming output</em> (serving) happens much faster than <em>warming and qualifying a replacement spare</em> (restoring protection). Treating a newly recovered session as already protected leads to over-admission and long stalls under a second fault.
+</p>
+
+<p>
+  <span class="lead-in">I4: Role boundaries and client-side compensation.</span> Clients consume remote sessions without acting as workers, binding listening sockets by default, or exposing host credentials. They authenticate with scoped capability tokens and use local compute to hide wire downsampling, network jitter, or duplicate deliveries.
+</p>
+
+<div class="paper-table-wrap" id="tab-duality">
+  <table class="booktabs">
+    <thead>
+      <tr>
+        <th>Pattern element</th>
+        <th><span class="sc">DoomSwarm</span></th>
+        <th><code>swarm-inference</code></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>Pinned base <em>B</em></td><td>DoomGeneric + Freedoom</td><td>Model GGUF + runtime pin</td></tr>
+      <tr><td>Transition log <em>L</em></td><td>9 B <code>STEP</code> / 26 B 4P <code>MSTEP</code></td><td>4 B committed token ID</td></tr>
+      <tr><td>Log rate / size</td><td>315&ndash;910 B/s (3.3 MB/hr)</td><td>6.1 KB at 1,536 tokens</td></tr>
+      <tr><td>Derived state <em>S<sub>t</sub></em></td><td>64.8 KB frame (320&times;200)</td><td>30&ndash;565 MB KV snapshot</td></tr>
+      <tr><td>|<em>S<sub>t</sub></em>| / |<em>L</em>| ratio</td><td>2.5k&ndash;7.2k&times;</td><td>92k&ndash;118k&times;</td></tr>
+      <tr><td>Integrity check</td><td>Tic + 768 B palette + SHA-256</td><td><code>kv_wire</code> SHA-256 + epoch</td></tr>
+      <tr><td>Warm cache</td><td>Shadow spare (<code>NO_RENDER</code>)</td><td>Pre-staged KV prefix reuse</td></tr>
+      <tr><td>Failover fence</td><td>3-voter epoch + tic boundary</td><td>Quorum epoch + closure cert</td></tr>
+      <tr><td>Side-effect fence</td><td>Ordered input lockstep</td><td>SQLite idempotent tool sink</td></tr>
+      <tr><td>Client work</td><td><code>--scale 2</code> + FSR 3-style</td><td>Pure client + token dedup</td></tr>
+    </tbody>
+  </table>
+  <p class="table-caption"><strong>Table 1:</strong> Instantiation of (<em>B</em>, <em>L</em>, <em>S<sub>t</sub></em>) and invariants I1&ndash;I4 across <span class="sc">DoomSwarm</span> and <code>swarm-inference</code>.</p>
+</div>
+
+<h2 id="sec-doom">3 Case Study A: <span class="sc">DoomSwarm</span></h2>
+
+<p>
+  <span class="sc">DoomSwarm</span> runs headless Freedoom Phase 1 workers at 35 tics/s over direct LAN TCP (skipping the DHT when workers are local) or over the public Kademlia-based HyperDHT <a class="cite" href="#ref-8">[8]</a> (with Noise encryption and UDP hole punching).
+</p>
+
+<p>
+  <span class="lead-in">Ordered input log and clipped tile rasterization.</span> A single-player tic is a 9-byte <code>STEP</code> payload (<code>seq:u32</code>, <code>forward:i8</code>, <code>side:i8</code>, <code>turn:i16</code>, <code>buttons:u8</code>; 14 B framed). Up to four Co-op or Deathmatch players share a deterministic lockstep <code>MSTEP</code> record of 6 + 5<em>P</em> B (26 B for <em>P</em> = 4, or 910 B/s). Workers run a patched C rasterizer that clips drawing to an assigned column range <code>x&lt;start&gt;-&lt;end&gt;</code> instead of rendering all 320 columns and cropping afterward. To avoid a single point of controller failure, <span class="sc">DoomSwarm</span> replicates each 9&ndash;26 B tic across three independent SQLite WAL voter processes (quorum = 2) over pooled HTTP keep-alive connections with parallel majority-first fan-out; a replacement controller fences the surviving quorum to a higher epoch, replays the committed input prefix silently via <code>NO_RENDER</code>, and resumes 35 Hz rendering without restarting the map. The controller accepts a stitched frame only when every tile carries the same tic sequence and the same 256-entry (768 B) RGB palette. Late tiles are dropped rather than mixed across tics, and the browser holds the last complete frame through a miss.
+</p>
+
+<p>
+  <span class="lead-in">Warm shadow spares, racing, and silent catch-up.</span> To recover from slow or dead render workers without restarting the map, <span class="sc">DoomSwarm</span> uses two log-based mechanisms. In <code>recovery</code> mode, a nearby shadow spare consumes the same 9 B tic stream alongside active workers; once a shadow frame validates on the live timeline, the host switches to the spare at a tic boundary without restarting or desynchronizing the game. In <code>race-tiles</code> and <code>adaptive</code> modes, multiple workers race for each tile slot while the client acknowledges painted frames so per-worker counts reflect displayed output; late-joining candidates catch up silently from a bounded input prefix (8,192 tics by default, up to one hour in multiplayer rooms) with <code>MSTEP_FLAG_NO_RENDER</code> set, and once a faster worker is painting, <code>adaptive</code> retires slow workers in place.
+</p>
+
+<p>
+  <span class="lead-in">Client-side upscaling and identity.</span> Uncompressed 320&times;200 frames at 35 Hz use roughly 2.27 MB/s. Passing <code>--scale 2</code> makes the C rasterizer skip odd columns and rows (160&times;100 = 16,000 B full, 8,000 B per split tile), cutting pixel traffic 4&times; while keeping left/right splits byte-compatible; the wire protocol also caches unchanged palettes. A standalone HTML client (and Pear/Electron desktop app) reconstructs frames locally through a four-pass WebGL2 pipeline: optical flow, FSR 3-style EASU+TAAU (or xBRZ+TAAU) upscaling, optical-flow frame interpolation or extrapolation, and RCAS sharpening. For access control, workers present Ed25519 grants signed by an offline swarm root, players hold a local Ed25519 device identity compatible with multi-hop Keet v1 delegation proofs (the Holepunch/Pear P2P identity scheme), and clients never run worker code unless the user starts a local single-player node.
+</p>
+
+<h2 id="sec-swarm">4 Case Study B: <code>swarm-inference</code></h2>
+
+<p>
+  <code>swarm-inference</code> applies this architecture under two rules: querying a model never enlists the client in the swarm, and committed token IDs serve as the authoritative session record while KV snapshots act only as accelerators.
+</p>
+
+<p>
+  <span class="lead-in">Role isolation and private networks.</span> <code>swarm-inference</code> isolates client, provider, gateway, and voter processes with role-scoped HMAC tokens (voters accept gateway tokens) and live revocation over HTTP, mTLS (<code>https://</code>), or Unix-domain sockets (UDS). Pure clients load no weights, bind no listening sockets, and open no unsolicited connections. Private networks serving the same model alias stay isolated: providers check authentication before resolving aliases (blocking unauthenticated model probing), and an offline local "self-swarm" mode serves over UDS with no external traffic.
+</p>
+
+<p>
+  <span class="lead-in">Quorum journal and checked KV envelopes.</span> <code>swarm-inference</code> replicates committed 4-byte token IDs across three independent SQLite voters (quorum = 2) so no coordinator holds authoritative state in RAM. Recording committed output IDs means that even under stochastic decoding (<em>T</em> &gt; 0), replaying [prompt &parallel; committed tokens] rebuilds the KV state for all acknowledged positions without replacing prior output; benchmarks use greedy decoding (<em>T</em> = 0) for downstream token equivalence. Stateless gateways hold epoch-fenced leases. When a worker, gateway, and voter fail together, a surviving gateway acquires the next monotonic epoch via quorum closure certificates, fencing stale commits (<code>StaleEpochError</code> / HTTP 409) and returning <code>503 quorum_unavailable</code> if quorum is lost.
+</p>
+
+<p>
+  KV cache snapshots (<code>kv_wire</code>) carry an envelope binding model ID, runtime/backend revision, epoch, position, byte length, and payload SHA-256; native checkpoint tests also check build, layout, and committed-token digest. Any mismatch triggers rejection and falls back to replaying the committed token prefix on a healthy worker. External tool calls pass through a cross-process SQLite idempotent tool sink keyed by <code>(session_id, call_id)</code> so retries never cause duplicate side effects.
+</p>
+
+<p>
+  <span class="lead-in">Serving &ne; Protected, admission, and untrusted peers.</span> In native Inkling tests, resuming token output after a worker fails takes under a second, while loading weights on a new spare takes several. <code>swarm-inference</code> tracks <em>serving</em> and <em>protected</em> states separately: a spare counts as ready only after passing live progress checks, and admission control holds back enough replay capacity to protect active sessions if a peer dies. For untrusted public peers, <code>swarm-inference</code> models TOPLOC-style <a class="cite" href="#ref-11">[11]</a> compact batch commitments (339 B per 32-token batch, tolerating &plusmn;0.02 cross-GPU float drift), VRF audit sampling, fraud-proof slashing, and standby bounties paid only to spares qualified before a fault.
+</p>
+
+<h2 id="sec-eval">5 Single-Host Controlled Evaluation</h2>
+
+<p>
+  We first isolate individual mechanisms on one Apple M4 Max host (128 GB unified memory, macOS) running compiled binaries (<code>doom-worker</code> + Freedoom 0.12.1; <code>llama.cpp</code> build 13199 with Gemma 2 9B Q4_K_M; native Inkling 2 Mini Q8; and FP32 TinyStories 260K inside Linux Docker containers with <code>tc netem</code> delay shaping). Every <span class="sc">DoomSwarm</span> run compares 100% of composed frames (palette and pixel bytes) against a local full reference engine. Every <code>swarm-inference</code> run checks token-ID equality against the unsharded greedy reference.
+</p>
+
+<figure class="paper-figure" id="fig-asymmetry">
+  <img src="/papers/assets/fig2_asymmetry_recovery.png" alt="Figure 2: Bar charts comparing authoritative log size against disposable runtime state size, and pre-staged cutover latency reductions across DoomSwarm and swarm-inference">
+  <figcaption>
+    <strong>Figure 2:</strong> (a) Measured byte ratio between authoritative logs and disposable state in <span class="sc">DoomSwarm</span> (9 B / 26 B per tic vs. 64.8 KB frame) and <code>swarm-inference</code> (256 B / 6.1 KB token logs vs. 30.1 MB / 564.6 MB Inkling KV snapshots). (b) Pre-staged cutover across both systems (log scale): a live 35 Hz warm-spare switch in <span class="sc">DoomSwarm</span> cuts median frame latency 23.6&times; (104.7 &rarr; 4.4 ms; whiskers show p95); pre-staged prefix reuse in <code>swarm-inference</code> cuts median worst stream gap 7.8&times; (1,652 &rarr; 211 ms across 5 paired runs).
+  </figcaption>
+</figure>
+
+<h3 id="sec-eval-econ">5.1 Log-vs-State Asymmetry and Restore Economics</h3>
+
+<p>
+  Across <span class="sc">DoomSwarm</span>'s wire protocol and <code>swarm-inference</code>'s native Inkling checkpoints, materialized state is 2,500&times; to 118,000&times; larger than the authoritative log (<a href="#fig-asymmetry">Figure 2a</a>). At 1,536 committed tokens, <code>swarm-inference</code>'s token log is 6,144 B while the corresponding KV snapshot is 564.56 MB (91,888&times; larger).
+</p>
+
+<p>
+  Checked snapshots still matter for recovery latency (<a href="#fig-tradeoffs">Figure 3a</a>): cold replay grows linearly with prefix length (527.8 ms at 64 tokens, 1,906.3 ms at 512, and 5,768.1 ms at 1,536), while restoring a verified KV snapshot stays nearly flat at 86.8, 81.4, and 82.9 ms (69.6&times; faster at 1,536 tokens, with matching greedy tokens). In negative tests, <code>swarm-inference</code> rejected 6 of 6 corrupted or mismatched snapshots (bad epoch, revision, runtime, layout, input digest, or payload SHA-256), giving fast restores without risking silent corruption.
+</p>
+
+<div class="paper-table-wrap" id="tab-doom">
+  <table class="booktabs">
+    <thead>
+      <tr>
+        <th><span class="sc">DoomSwarm</span> setup (120 frames, *200)</th>
+        <th class="num">Added RTT</th>
+        <th class="num">p50 (ms)</th>
+        <th class="num">p95 (ms)</th>
+        <th class="num">Skew p50</th>
+        <th class="num">On-time (100 ms)</th>
+        <th class="center">Byte match</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>Native local*</td><td class="num">0 ms</td><td class="num">0.14</td><td class="num">0.22</td><td class="num">&ndash;</td><td class="num">unpaced</td><td class="center">200/200</td></tr>
+      <tr><td>Full (HyperDHT)</td><td class="num">0 ms</td><td class="num">0.81</td><td class="num">2.20</td><td class="num">&ndash;</td><td class="num">unpaced</td><td class="center">120/120</td></tr>
+      <tr><td>Split building (35 Hz)</td><td class="num">2 ms</td><td class="num">3.82</td><td class="num">7.15</td><td class="num">0.17</td><td class="num">120/120</td><td class="center">120/120</td></tr>
+      <tr><td>Split region (35 Hz)</td><td class="num">16 ms</td><td class="num">20.43</td><td class="num">21.99</td><td class="num">0.29</td><td class="num">120/120</td><td class="center">120/120</td></tr>
+      <tr><td>Split cross (unpaced)</td><td class="num">2 / 100</td><td class="num">105.54</td><td class="num">111.96</td><td class="num">100.91</td><td class="num">unpaced</td><td class="center">120/120</td></tr>
+      <tr><td>Split cross (35 Hz)</td><td class="num">2 / 100</td><td class="num">104.13</td><td class="num">316.25</td><td class="num">99.04</td><td class="num"><strong>0/120</strong></td><td class="center">120/120</td></tr>
+      <tr class="group-row"><td colspan="7">Live warm-spare switch at tic 61 (cross-region, 35 Hz paced, one timeline):</td></tr>
+      <tr><td class="indent">Tics 1&ndash;60 (<code>split</code>)</td><td class="num">2 / 100</td><td class="num">104.68</td><td class="num">337.60</td><td class="num">100.73</td><td class="num">0/60</td><td class="center" rowspan="2" style="vertical-align:middle;">120/120</td></tr>
+      <tr><td class="indent">Tics 61&ndash;120 (<code>spare</code>)</td><td class="num">2 / 2</td><td class="num"><strong>4.43</strong></td><td class="num"><strong>8.96</strong></td><td class="num"><strong>0.24</strong></td><td class="num"><strong>60/60</strong></td></tr>
+      <tr class="group-row"><td colspan="7">Quorum failover at tic 60 (<code>SIGKILL</code> ctrl+worker+V0; fence 6.0 ms, replay 0.75 ms):</td></tr>
+      <tr><td class="indent">3-voter commit (5 reps)</td><td class="num">0 ms</td><td class="num"><strong>1.40</strong></td><td class="num"><strong>1.92</strong></td><td class="num">&ndash;</td><td class="num"><strong>120/120</strong></td><td class="center">120/120</td></tr>
+    </tbody>
+  </table>
+  <p class="table-caption"><strong>Table 2:</strong> Measured <span class="sc">DoomSwarm</span> native and Docker/HyperDHT/<code>tc netem</code> benchmarks. Every composed frame matches the local full reference exactly.</p>
+</div>
+
+<h3 id="sec-eval-failover">5.2 Live Failover, Warm Spares, and Continuity</h3>
+
+<p>
+  Under 35 Hz pacing with a 100 ms soft display deadline (<a href="#tab-doom">Table 2</a>), <code>split</code> rendering finishes 120/120 frames on time at +2 ms and +16 ms RTT with sub-millisecond tile skew, but placing one tile on a +100 ms link causes 120/120 deadline misses and pushes p95 latency to 316.25 ms. Switching live to a warm +2 ms shadow spare at tic 61 cuts median frame latency 23.6&times; (104.68 &rarr; 4.43 ms), p95 37.7&times; (337.60 &rarr; 8.96 ms), and skew 420&times; (100.73 &rarr; 0.24 ms), restoring 60/60 on-time delivery with 120/120 exact matches and no restart. In a 240-tic native convergence test across <code>full</code>, <code>split</code>, 3-way <code>tiles</code>, and <code>race-tiles/adaptive</code>, all four modes match byte-for-byte; in <code>adaptive</code>, a late-joining fast worker catches up from the log, wins 150 painted frames, and retires the slow worker.
+</p>
+
+<p>
+  To test coordinator failover (<a href="#tab-doom">Table 2</a>, bottom), we ran five 120-tic trials at 35 Hz with three SQLite WAL voters and sent <code>SIGKILL</code> to Controller #1, its <code>doom-worker</code>, and Voter #0 at tic 60. Pooled keep-alive fan-out commits 9 B tics in 1.40 ms median (1.92 ms p95; 0.35 ms median and 1,819 tics/s in a 4-player 26 B burst). Controller #2 fences the surviving quorum to epoch 2 in 6.04 ms, spawns a fresh worker in 6.56 ms, and replays all 60 committed tics (540 B) silently in 0.75 ms (100.7 ms to the first resumed frame including cold Node startup), hitting 120/120 on-time exact frames across all five runs and 5/5 stale epoch-1 rejections.
+</p>
+
+<div class="paper-table-wrap" id="tab-swarm">
+  <table class="booktabs">
+    <thead>
+      <tr>
+        <th><code>swarm-inference</code> test</th>
+        <th>Setup</th>
+        <th>Result</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr><td>Route locality</td><td>24 peers, 200 ms</td><td><strong>23.33</strong> vs. 2.47 tok/s (9.5&times;)</td></tr>
+      <tr><td>Split (3:1 vs. 1:1)</td><td>Native Inkling</td><td><strong>88.8</strong> vs. 276.5 MB RPC (3.1&times;)</td></tr>
+      <tr><td>Cutover gap</td><td>6 peers, 5 reps</td><td><strong>211</strong> vs. 831 / 1,652 ms (7.8&times;)</td></tr>
+      <tr><td>Admission (loss)</td><td>40 offered/pol.</td><td><strong>23</strong> budget vs. 13 static / 20 shared</td></tr>
+      <tr><td>Sync durability</td><td>72 fault trials</td><td><strong>0</strong> lost vs. 15 (batch-4) / 122 (client)</td></tr>
+      <tr><td>Churn soak</td><td>12 kill cycles</td><td>24 calls &rarr; <strong>12</strong> effects (0 dups)</td></tr>
+      <tr><td>Client boundary</td><td><code>lsof</code>, 20 reqs</td><td><strong>0</strong> listeners; UDS <strong>0.25</strong> vs. 0.38 ms</td></tr>
+      <tr><td>Failover (mock)</td><td>Kill W1+GW1+V1</td><td>20/20 tok, <strong>8.3 ms</strong>, 1 effect</td></tr>
+      <tr><td>Gemma 2 9B live failover</td><td>Kill <code>llama</code>+P1+GW1+V0</td><td><strong>133.5 ms</strong> 1st tok, 12/12 exact IDs, epoch 2, 0 replaced</td></tr>
+      <tr><td>Untrusted audit</td><td>32-tok batch</td><td><strong>339 B</strong>/batch, spoof slashed</td></tr>
+    </tbody>
+  </table>
+  <p class="table-caption"><strong>Table 3:</strong> Summary of <code>swarm-inference</code> measurements across Docker/<code>tc netem</code> emulation, native Inkling + SQLite runs, and multi-process live Gemma 2 9B failover on <code>llama.cpp b13199</code>.</p>
+</div>
+
+<p>
+  Across five paired migration trials in <code>swarm-inference</code> with a 384-token context (<a href="#tab-swarm">Table 3</a>, <a href="#fig-asymmetry">Figure 2b</a>), pre-staged prefix reuse lowers the median worst inter-token freeze from 1,652.4 ms (stop-and-copy) and 831.2 ms (background prefix copy) to 211.0 ms, beating prefix copy in 5 of 5 pairs. Under fault injection with 40 offered arrivals per policy, replay-budgeted admission finishes 23 timely sessions vs. 13 (static reservation) and 20 (shared admission) by refusing 17 protected requests upfront instead of exhausting replay headroom. In a live Gemma 2 9B decode, killing <code>llama-server</code> #1, Provider #1, Gateway #1, and Voter #0 with <code>SIGKILL</code> at token 5 lets Gateway #2 claim epoch 2 from the surviving quorum and resume on <code>llama-server</code> #2 with the first new token arriving in 133.5 ms, producing 12/12 matching token IDs, 0 replaced acknowledged tokens, and 0 duplicate tool effects. Over 12 kill/rebuild cycles, the SQLite tool sink collapses 24 redeliveries into 12 committed effects with zero duplicates.
+</p>
+
+<figure class="paper-figure" id="fig-tradeoffs">
+  <img src="/papers/assets/fig3_tradeoffs.png" alt="Figure 3: Prompt-phase latency showing 70x faster verified KV restore vs cold log replay, and speculative decoding throughput crossover between 0 ms and 200 ms RTT">
+  <figcaption>
+    <strong>Figure 3:</strong> Cache economics and negative results in <code>swarm-inference</code>. (a) Prompt-phase latency on native Inkling: verified KV restore stays near 83 ms (69.6&times; faster than cold 5.77 s replay at 1,536 tokens). (b) Speculative decoding throughput normalized to <em>k</em> = 0: speculation gains +51% at 200 ms RTT by amortizing round trips, but slows throughput by 2.2&ndash;4.4&times; at 0 ms RTT.
+  </figcaption>
+</figure>
+
+<h2 id="sec-wan">6 Physical Multi-Host and Three-Continent Evaluation</h2>
+
+<p>
+  To test whether single-host findings hold under real internet routing, cloud NAT traversal, and mixed hardware architectures, we ran two physical deployments over public HyperDHT (Noise E2E encrypted, no VPN, and no open inbound service ports): (1) a two-host link between an Apple M4 Max (macOS <code>arm64</code>, Metal, tested in both Low Power and High Power modes) and a Google Colab NVIDIA Tesla T4 (Linux <code>x86_64</code>, CUDA, <code>llama.cpp</code> b13171), serving the same Gemma 2 9B Q4_K_M GGUF file (verified matching SHA-256); and (2) an eight-host three-continent mesh adding six GCP <code>e2-small</code> Linux <code>x86_64</code> nodes in Frankfurt (<code>europe-west3-a</code>), South Carolina (<code>us-east1-b</code>), and Tokyo (<code>asia-northeast1-a</code>).
+</p>
+
+<figure class="paper-figure" id="fig-wan">
+  <img src="/papers/assets/fig4_wan_multiregion.png" alt="Figure 4: Physical three-continent WAN measurements showing swarm-inference Gemma 2 9B throughput and DoomSwarm median frame latency over public HyperDHT">
+  <figcaption>
+    <strong>Figure 4:</strong> Physical three-continent WAN measurements over public HyperDHT. (a) <code>swarm-inference</code> throughput (241-token prompt): Gemma 2 9B across local Metal and Colab T4 WAN streaming (two-host sweep) and cross-region DHT quorums (three-continent sweep), alongside hatched deterministic transport controls (*) contrasting unpooled per-RPC DHT voter dials (1.10 tok/s) against same-region VPC quorums streamed over one persistent client-to-gateway HyperDHT stream (27.8&ndash;34.3 tok/s, 25&ndash;31&times; faster). (b) <span class="sc">DoomSwarm</span> median frame latency over persistent HyperDHT streams across intra-region EU/US/Asia clouds (3.3&ndash;3.8 ms), cross-architecture Mac+EU/US/Asia/Colab splits, and live warm-spare handoffs dropping below the 100 ms 35 Hz display budget.
+  </figcaption>
+</figure>
+
+<h3 id="sec-wan-het">6.1 Heterogeneous Hardware, Power Modes, and Cross-GPU Drift</h3>
+
+<p>
+  Over the Mac-to-Colab public HyperDHT link (measured gateway p50 RTT 395.4&ndash;398.7 ms), we ran a 241-token technical systems prompt across four topologies in both Mac power profiles. Switching the M4 Max from Low Power to High Power increased direct local Metal decode speed by 2.24&times; (7.73 &rarr; 17.28 tok/s over 128 output tokens). Adding a full local three-voter durable quorum cost 0.4% in Low Power (7.70 tok/s) and 4.3% in High Power (16.53 tok/s). Serving from Colab's Tesla T4 with Colab-local voters and streaming tokens to the Mac over one persistent HyperDHT NDJSON connection held 6.14&ndash;6.56 tok/s with no per-token WAN stalls. In contrast, placing two synchronous voters on Colab across the 395 ms link dropped Metal throughput to 0.99 tok/s in Low Power (7.8&times; slower) and 1.04 tok/s in High Power (15.9&times; slower): faster local hardware pays a larger relative penalty when quorum commits cross a wide-area link.
+</p>
+
+<p>
+  Running greedy (<em>T</em> = 0) Gemma 2 9B decoding on identical GGUF weights across Apple Metal (<code>arm64</code>) and NVIDIA CUDA (<code>x86_64</code>) produced exact 24/24 token-ID matches on two of three short prompts and diverged at token 17 on the third. On the 241-token prompt (128 output tokens), Metal and CUDA matched for 18 tokens and diverged at position 18 in both Low Power and High Power runs, showing that the divergence comes from deterministic backend floating-point differences rather than power or thermal noise. After generating 128 tokens, saving the <code>llama-server</code> Metal slot state (allocated at <code>ctx=2048</code> with 369 active tokens) wrote a 2.05 GB file, nearly 4 million&times; larger than the 512 B of committed output token IDs (1.39 million&times; relative to all 369 prompt and output tokens). The checked envelope restored on the matching Metal pin and rejected restoration against the Colab CUDA pin (<code>revision mismatch</code>).
+</p>
+
+<p>
+  In live cross-host failover on the 241-token prompt, killing all seven local Mac processes (<code>llama-server</code>, provider, gateways, and voters) with <code>SIGKILL</code> at token 12 let Colab's CUDA gateway claim epoch 2 over the surviving voters and finish all 48 tokens with 0 replaced acknowledged tokens, 0 duplicates, and 12/12 exact epoch-1 Metal tokens preserved. Time to the first resumed token over the 395 ms link (including 253-token CUDA prefill) was 958.6 ms in the High Power run and 1,274.0 ms in the Low Power run. From position 18 onward, the resumed stream followed the CUDA reference exactly without altering acknowledged epoch-1 output, preserving I1's durability guarantee for acknowledged tokens across heterogeneous GPUs.
+</p>
+
+<div class="paper-table-wrap" id="tab-wan">
+  <table class="booktabs">
+    <thead>
+      <tr>
+        <th>3-continent placement</th>
+        <th>Engine / quorum transport</th>
+        <th class="num">Result</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="group-row"><td colspan="3"><code>swarm-inference</code> (241-tok prompt, Mac EU client over HyperDHT):</td></tr>
+      <tr><td>Same-host Mac (HP)</td><td>Metal / 3&times; Mac local</td><td class="num"><strong>15.95 tok/s</strong></td></tr>
+      <tr><td>Same-region EU (Mac GW)</td><td>Metal / Mac+EU1+EU2 (DHT)</td><td class="num">3.57 tok/s</td></tr>
+      <tr><td>Same-region EU (EU1 GW)</td><td>Metal (DHT) / EU1+EU2+Mac</td><td class="num">2.48 tok/s</td></tr>
+      <tr><td>EU GPU + US quorum</td><td>Metal / Mac+US1+US2 (DHT)</td><td class="num">1.13 tok/s</td></tr>
+      <tr><td>3-continent quorum</td><td>Metal / EU1+US1+Asia1 (DHT)</td><td class="num">0.64 tok/s</td></tr>
+      <tr><td>EU GPU + Asia quorum</td><td>Metal / Mac+Asia1+Asia2 (DHT)</td><td class="num">0.47 tok/s</td></tr>
+      <tr><td>US GW + US quorum (DHT)</td><td>Colab T4 / US1+US2 (unpooled)</td><td class="num">1.09 tok/s</td></tr>
+      <tr><td>US GW + US quorum (VPC)</td><td>Colab T4 (DHT) / US VPC</td><td class="num">1.76 tok/s</td></tr>
+      <tr><td>Asia GW + Asia quorum (DHT*)</td><td>Asia det. / Asia1+Asia2</td><td class="num">1.10 tok/s</td></tr>
+      <tr><td>EU / US / Asia quorum (VPC*)</td><td>Regional det. / same-AZ VPC</td><td class="num"><strong>33.1/34.3/27.8 tok/s</strong></td></tr>
+      <tr><td>3-cont. live <code>SIGKILL</code></td><td>Mac Metal &rarr; US1+Colab</td><td class="num"><strong>48/48</strong>, ep. 2, 0 repl.</td></tr>
+      <tr class="group-row"><td colspan="3"><span class="sc">DoomSwarm</span> (public HyperDHT, 100% exact SHA-256 on completed runs):</td></tr>
+      <tr><td>Cloud intra EU/US/Asia</td><td>35 Hz paced, 120 fr.</td><td class="num"><strong>3.34 / 3.81 / 3.47 ms</strong></td></tr>
+      <tr><td>Mac + EU1 split</td><td>35 Hz paced, 120 fr.</td><td class="num"><strong>21.79 ms</strong>, 0 miss</td></tr>
+      <tr><td>Mac + EU1 &rarr; EU2 spare</td><td>35 Hz switch at 61, 120 fr.</td><td class="num"><strong>21.7 &rarr; 21.1 ms</strong>, 0 miss</td></tr>
+      <tr><td>Mac + US1 &rarr; EU1 spare</td><td>35 Hz switch at 61, 120 fr.</td><td class="num"><strong>119.8 &rarr; 21.5 ms</strong>, 60&rarr;0</td></tr>
+      <tr><td>Mac + Asia1 &rarr; EU1 spare</td><td>Unpaced switch at 31, 60 fr.</td><td class="num"><strong>255.5 &rarr; 22.1 ms</strong></td></tr>
+      <tr><td>Mac + Colab &rarr; Mac spare</td><td>Unpaced switch at 31, 60 fr.</td><td class="num"><strong>386.4 &rarr; 1.62 ms</strong></td></tr>
+    </tbody>
+  </table>
+  <p class="table-caption"><strong>Table 4:</strong> Physical three-continent measurements across Europe (Mac + Frankfurt), North America (South Carolina + Colab T4), and Asia (Tokyo). Rows marked (*) use the zero-compute deterministic provider to isolate network and quorum transport overhead.</p>
+</div>
+
+<h3 id="sec-wan-streams">6.2 Three-Continent Placement and Persistent vs. Unpooled Streams</h3>
+
+<p>
+  Moving voters farther from the Mac gateway drops High Power Metal decode throughput monotonically (<a href="#tab-wan">Table 4</a>, <a href="#fig-wan">Figure 4a</a>; 15.95 tok/s same-host baseline in the three-continent sweep): 3.57 tok/s for Frankfurt, 1.13 tok/s for South Carolina, 0.64 tok/s for a three-continent <code>[EU1, US1, Asia1]</code> quorum, and 0.47 tok/s for Tokyo. Killing all local Mac processes at token 12 under the three-continent quorum and reconnecting to the South Carolina gateway backed by Colab's Tesla T4 succeeded without error: the remote gateway fenced Frankfurt, South Carolina, and Tokyo to epoch 2 and delivered 48/48 contiguous tokens (12 epoch-1 Metal + 36 epoch-2 CUDA) with 0 replaced tokens and 0 duplicates.
+</p>
+
+<p>
+  The three-continent runs also revealed a transport bottleneck that single-host emulation missed. Inside GCP, persistent HyperDHT streams (<span class="sc">DoomSwarm</span>) hole-punched to 3.34&ndash;3.81 ms p50 on all three continents. Yet when <code>swarm-inference</code>'s unpooled HTTP/1.1 voter client dialed a fresh HyperDHT stream on every token commit, intra-zone US and Asia probes took 314.1 ms and 359.9 ms (hitting initial DHT lookup and NAT relay paths on every request), holding even same-region US and Asia gateways to 1.09&ndash;1.10 tok/s. To isolate this effect, we ran a control where the EU Mac client still streamed over a single persistent public HyperDHT NDJSON connection to remote gateways in Frankfurt, South Carolina, and Tokyo, while each gateway committed to its same-region voters over internal VPC TCP. Throughput rose 25&ndash;31&times; to 33.11 tok/s (EU), 34.27 tok/s (US), and 27.79 tok/s (Asia). When the US gateway still called Colab's provider over an unpooled per-step DHT dial, throughput stayed at 1.76 tok/s. Once open, a long-haul client-to-gateway stream barely affects throughput; the bottleneck is per-token gateway-to-voter and gateway-to-provider RPCs, which must reuse persistent connections behind cloud NAT.
+</p>
+
+<figure class="paper-figure" id="fig-strip">
+  <img src="/papers/assets/fig5_doom_wan_filmstrip.png" alt="Figure 5: Three captured frames from the 90-tic transatlantic DoomSwarm recovery run showing exact alignment across the x=160 tile boundary">
+  <figcaption>
+    <strong>Figure 5:</strong> Captured live frames from a 90-tic physical WAN <span class="sc">DoomSwarm</span> recovery run (Mac <code>arm64</code> left tile; GCP <code>x86_64</code> right tile over public HyperDHT, switch at tic 46). Dashed vertical line marks the exact <em>x</em> = 160 tile seam. (a) Transatlantic split with South Carolina right tile (117.6 ms). (b) Live switch at tic 46 to the Frankfurt warm spare (21.9 ms) mid-muzzle-flash across the seam. (c) Post-handoff rendering on the Frankfurt spare (22.3 ms). All 90 frames match a local full reference exactly (SHA-256 match).
+  </figcaption>
+</figure>
+
+<figure class="paper-figure web-companion" id="fig-strip-anim">
+  <img src="/papers/assets/doom_wan_recovery.gif" alt="Animated capture of the 90-tic physical WAN DoomSwarm recovery run switching live from South Carolina to Frankfurt">
+  <figcaption>
+    <span class="web-badge">Web Companion</span>
+    <strong>Animated capture of Figure 5:</strong> Full 90-tic sequence of the transatlantic-to-Frankfurt live warm-spare handoff over public HyperDHT, with per-frame latency sparkline and live SHA-256 verification status.
+  </figcaption>
+</figure>
+
+<h3 id="sec-wan-doom">6.3 Three-Continent <span class="sc">DoomSwarm</span> Continuity</h3>
+
+<p>
+  Every completed cross-architecture WAN run pairing Mac <code>arm64</code> with Linux <code>x86_64</code> workers in Frankfurt, South Carolina, Tokyo, and Colab produced exact palette and pixel matches against a local full reference engine (<a href="#tab-wan">Table 4</a>, <a href="#fig-wan">Figure 4b</a>, and <a href="#fig-strip">Figure 5</a>). Within each cloud region, two VMs connected over public HyperDHT held 35 Hz split rendering with zero deadline misses (3.34 ms in Frankfurt, 3.81 ms in South Carolina, 3.47 ms in Tokyo). Across the public internet from Europe, Mac <code>arm64</code> + Frankfurt <code>x86_64</code> delivered 120/120 on-time frames (p50 21.79 ms, p95 24.92 ms), and live warm-spare failover between two Frankfurt VMs at tic 61 finished with 0/120 misses (21.72 &rarr; 21.13 ms).
+</p>
+
+<p>
+  On the transatlantic link to South Carolina, 35 Hz paced recovery missed all 60 frames before cutover (119.82 ms median &gt; 100 ms budget), then switched live at tic 61 to the Frankfurt warm spare (21.54 ms) and delivered 60/60 subsequent frames on time with 120/120 matching frames. <a href="#fig-strip">Figure 5</a> shows a 90-frame transatlantic-to-Frankfurt handoff at tic 46, with a live muzzle flash crossing the <em>x</em> = 160 tile boundary and no visible seam. On higher-RTT intercontinental links (Tokyo at 255.5 ms and Colab at 386.4 ms), 35 Hz pacing tripped the 16-frame admission guard before tic 18 rather than allowing an unbounded backlog, while unpaced warm-spare switches reduced frame latency 11.6&times; (Tokyo &rarr; Frankfurt, 255.5 &rarr; 22.1 ms) and 238&times; (Colab &rarr; local Mac spare, 386.4 &rarr; 1.62 ms) with 60/60 matching frames.
+</p>
+
+<h2 id="sec-negatives">7 Negative Results</h2>
+
+<p>Across both evaluation tiers (<a href="#sec-eval">&sect;5</a>, <a href="#sec-wan">&sect;6</a>), five negative results show where common optimizations backfire:</p>
+
+<ol>
+  <li><strong>Speculative decoding slows down at low RTT</strong> (<a href="#fig-tradeoffs">Figure 3b</a>): Across a 2-stage pipeline in <code>swarm-inference</code>, drafting <em>k</em> = 8 tokens raises throughput by +51% at 200 ms RTT (4.82 &rarr; 7.28 tok/s) because each network crossing commits 1.56 tokens on average. At 0 ms RTT, the same drafter cuts throughput by 2.2&ndash;4.4&times; (1,386 &rarr; 622/494/318 tok/s for <em>k</em> = 2/4/8) because drafting and verification cost more than the saved round trips. Speculation has to be gated on measured link RTT.</li>
+  <li><strong>Cold migration loses to staying put:</strong> In <code>swarm-inference</code>'s 6-peer migration sweep, switching without a pre-staged standby caused a 1,027 ms worst gap vs. 207 ms for staying on the slow link. A heuristic migration policy also lost to pre-staged prefix reuse in 5 of 5 pairs (1,446 vs. 211 ms).</li>
+  <li><strong>Synchronous tile splits amplify a single straggler:</strong> In <span class="sc">DoomSwarm</span>'s 35 Hz <code>split-cross-paced</code> run (<a href="#tab-doom">Table 2</a>), one +100 ms tile pushes p95 frame latency to 316.25 ms and triggers 120/120 deadline misses. Racing masks the straggler, but multiplies worker compute by the number of racing candidates.</li>
+  <li><strong>Speculative expert prefetch and reactive KV eviction hurt neighbor sessions:</strong> In <code>swarm-inference</code>'s MoE expert-prefetch benchmark, bounded prefetch wasted 12 of 16 prefetches, raising expert misses on both pipeline stages (196 to 204 and 165 to 169) and evictions (345 to 373). In memory-pressure sweeps, dropping KV state stalled recovery to 1.22 s (with a 0.77 s neighbor gap), compared with 0.43 s (and a 0.07 s neighbor gap) when retaining cached state.</li>
+  <li><strong>Unpooled overlay RPCs collapse regional throughput:</strong> On cloud VMs behind NAT (<a href="#sec-wan">&sect;6</a>), dialing a fresh HyperDHT stream per HTTP/1.1 voter commit costs 314&ndash;360 ms even within one GCP zone, cutting regional throughput 25&ndash;31&times; compared with persistent streams.</li>
+</ol>
+
+<h2 id="sec-related">8 Related Work</h2>
+
+<p>
+  <span class="lead-in">Landlord-free replication and deterministic logs.</span> State machine replication <a class="cite" href="#ref-13">[13]</a> and consensus protocols such as Raft <a class="cite" href="#ref-12">[12]</a> replicate ordered logs for fault tolerance. Thin-client roaming protocols such as Mosh <a class="cite" href="#ref-15">[15]</a> synchronize compact terminal state over lossy links so clients can disconnect and roam across networks, but still pin live execution to one server host. Maraschi and Collina <a class="cite" href="#ref-7">[7]</a> proposed replicating durable workflow journals across peers so no single hosting provider acts as a state landlord. We apply that premise to low-latency interactive streams: pairing quorum-fenced transition logs with checked disposable caches lets a session survive the loss of its serving host.
+</p>
+
+<p>
+  <span class="lead-in">Deterministic lockstep and cloud gaming.</span> RTS engines such as <em>Age of Empires</em> <a class="cite" href="#ref-1">[1]</a> used deterministic input lockstep to synchronize thousands of units over 28.8 kbps modems, while Outatime <a class="cite" href="#ref-5">[5]</a> masked mobile cloud-gaming RTT via speculative execution and client-side image warping. <span class="sc">DoomSwarm</span> adapts deterministic lockstep to clipped multi-worker tiles over HyperDHT <a class="cite" href="#ref-8">[8]</a>, using warm shadow spares and client-side WebGL2 upscaling with optical flow.
+</p>
+
+<p>
+  <span class="lead-in">Distributed LLM serving, KV migration, and verification.</span> Managed-cluster LLM schedulers optimize KV paging (vLLM <a class="cite" href="#ref-4">[4]</a>), prefill/decode splits (DistServe <a class="cite" href="#ref-17">[17]</a>), live migration and preemption recovery (Llumnix <a class="cite" href="#ref-14">[14]</a>, SpotServe <a class="cite" href="#ref-10">[10]</a>), and prefix reuse (CacheBlend <a class="cite" href="#ref-16">[16]</a>) over fast datacenter links with centralized control. Across internet GPUs, Petals <a class="cite" href="#ref-2">[2]</a> handles volunteer server churn by caching past hidden states on the client and re-routing through backup peers, tying recovery state to the client. Lampas <a class="cite" href="#ref-9">[9]</a> pushes wide-area pipeline throughput to 17.8 tok/s on a 1.6T-parameter model across 11 European GPUs using speculative decoding <a class="cite" href="#ref-6">[6]</a>, network-aware rings, and activation compression, while leaving live failover under churn and NAT traversal as open work. TOPLOC <a class="cite" href="#ref-11">[11]</a> provides compact activation commitments for trustless verification, and hierarchical models such as PHOTON <a class="cite" href="#ref-3">[3]</a> compress context into coarse latent streams with parallel chunk decoding, shrinking both global commit steps and cached state. Unlike these systems, <code>swarm-inference</code> targets multi-gateway P2P failover with pure client isolation, quorum-fenced token logs, and idempotent tool execution.
+</p>
+
+<h2 id="sec-limits">9 Limitations and Future Work</h2>
+
+<p>Five limitations remain:</p>
+
+<ul>
+  <li><strong>Small physical swarm scale:</strong> Our physical WAN tests use eight machines across three continents rather than hundreds of churning consumer peers. Both systems replicate their transition logs across three-voter epoch-fenced quorums, but scaling voter placement and automatic failover discovery to large open swarms remains future work.</li>
+  <li><strong>Unpooled voter RPCs in <code>swarm-inference</code>:</strong> Gateways currently issue voter commits sequentially over one-shot HTTP/1.1 connections. Reusing persistent keep-alive connections with parallel fan-out, as in <span class="sc">DoomSwarm</span>'s quorum client (<a href="#sec-eval">&sect;5</a>, 1.40 ms median), should remove the per-token dial overhead seen in <a href="#sec-wan">&sect;6</a>.</li>
+  <li><strong>Bounded replay horizon and cross-GPU drift:</strong> Cold log replay grows linearly with history length (5.77 s at 1,536 tokens in <code>swarm-inference</code>; 8,192-tic default prefix in <span class="sc">DoomSwarm</span>), so long sessions still need periodic verified checkpoints. While committed-token logging preserves acknowledged tokens across Metal-to-CUDA failover (<a href="#sec-wan">&sect;6</a>), later unacknowledged tokens can follow the new backend's numerical path when GPUs differ.</li>
+  <li><strong>Pre-commit normalization across heterogeneous GPUs:</strong> Because tokens are externalized only at commit (I1), recording top-2 logit margins could distinguish near-tied floating-point flips (like the token-18 Metal/CUDA split in <a href="#sec-wan">&sect;6</a>) from faulty peers. Draft-tree verification or chunk-parallel decoding <a class="cite" href="#ref-3">[3]</a> could similarly let mismatched backends expand uncommitted work locally and converge on committed token IDs without moving KV caches.</li>
+  <li><strong>Adversarial economics:</strong> <code>swarm-inference</code>'s verification, staking, and slashing logic has only been tested as a local protocol model, not on an open adversarial network.</li>
+</ul>
+
+<h2 id="sec-conclusion">10 Conclusion</h2>
+
+<p>
+  Interactive distributed systems do not need a single coordinator or critical-path state migration when their authoritative state fits in a small ordered log. Separating a 4&ndash;26 B/step replicated transition log from 10<sup>3</sup>&ndash;10<sup>6</sup>&times; larger disposable caches lets both <span class="sc">DoomSwarm</span> and <code>swarm-inference</code> survive worker, gateway, and voter kills without turning clients into servers. Controlled emulation and physical three-continent HyperDHT runs confirm that this split works across <code>arm64</code>/<code>x86_64</code> and Metal/CUDA hosts, while our five negative results mark its boundaries: quorums must sit close to active compute, and per-step overlay RPCs must reuse persistent streams.
+</p>
+
+<h2 id="sec-references">References</h2>
+
+<ol class="references">
+  <li id="ref-1"><span class="ref-num">[1]</span><span>Paul Bettner and Mark Terrano. 1500 archers on a 28.8: Network programming in Age of Empires and beyond. Game Developers Conference (GDC), 2001.</span></li>
+  <li id="ref-2"><span class="ref-num">[2]</span><span>Alexander Borzunov, Dmitry Baranchuk, Tim Dettmers, Max Ryabinin, Younes Belkada, Artem Chumachenko, Pavel Samygin, and Colin Raffel. Petals: Collaborative inference and fine-tuning of large models. In <em>Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (ACL): System Demonstrations</em>, 2023.</span></li>
+  <li id="ref-3"><span class="ref-num">[3]</span><span>Yuma Ichikawa, Naoya Takagi, Takumi Nakagawa, Yuzi Kanazawa, and Akira Sakai. PHOTON: Hierarchical autoregressive modeling for lightspeed and memory-efficient language generation. <em>arXiv preprint arXiv:2512.20687</em>, 2025.</span></li>
+  <li id="ref-4"><span class="ref-num">[4]</span><span>Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, and Ion Stoica. Efficient memory management for large language model serving with PagedAttention. In <em>Proceedings of the 29th Symposium on Operating Systems Principles (SOSP)</em>, 2023.</span></li>
+  <li id="ref-5"><span class="ref-num">[5]</span><span>Kyungmin Lee, David Chu, Eduardo Cuervo, Johannes Kopf, Yury Degtyarev, Sergey Grizan, Alec Wolman, and Jason Flinn. Outatime: Using speculation to enable low-latency continuous interaction for mobile cloud gaming. In <em>Proceedings of the 13th Annual International Conference on Mobile Systems, Applications, and Services (MobiSys)</em>, 2015.</span></li>
+  <li id="ref-6"><span class="ref-num">[6]</span><span>Yaniv Leviathan, Matan Kalman, and Yossi Matias. Fast inference from Transformers via speculative decoding. In <em>Proceedings of the 40th International Conference on Machine Learning (ICML)</em>, 2023.</span></li>
+  <li id="ref-7"><span class="ref-num">[7]</span><span>Luca Maraschi and Matteo Collina. State Without a Landlord: An architecture proposal for peer-to-peer replication of durable workflow state. <em>arXiv preprint arXiv:2609.17645</em>, 2026.</span></li>
+  <li id="ref-8"><span class="ref-num">[8]</span><span>Petar Maymounkov and David Mazi&egrave;res. Kademlia: A peer-to-peer information system based on the XOR metric. In <em>Proceedings of the International Workshop on Peer-to-Peer Systems (IPTPS)</em>, 2002.</span></li>
+  <li id="ref-9"><span class="ref-num">[9]</span><span>Erfan Miahi, Shamane Siriwardhana, Sandushan Ranaweera, and Sameera Ramasinghe. Lampas: Decentralized serving of 1T+ models on consumer hardware. Pluralis Research, 2026.</span></li>
+  <li id="ref-10"><span class="ref-num">[10]</span><span>Xupeng Miao, Chunan Shi, Jiangfei Duan, Xiaoli Xi, Dahua Lin, Bin Cui, and Zhihao Jia. SpotServe: Serving generative large language models on preemptible instances. In <em>Proceedings of the 29th ACM International Conference on Architectural Support for Programming Languages and Operating Systems (ASPLOS)</em>, 2024.</span></li>
+  <li id="ref-11"><span class="ref-num">[11]</span><span>Jack Min Ong, Matthew Di Ferrante, Aaron Pazdera, Ryan Garner, Sami Jaghouar, Manveer Basra, and Johannes Hagemann. TOPLOC: A locality sensitive hashing scheme for trustless verifiable inference. <em>arXiv preprint arXiv:2501.16007</em>, 2025.</span></li>
+  <li id="ref-12"><span class="ref-num">[12]</span><span>Diego Ongaro and John Ousterhout. In search of an understandable consensus algorithm. In <em>Proceedings of the USENIX Annual Technical Conference (USENIX ATC)</em>, 2014.</span></li>
+  <li id="ref-13"><span class="ref-num">[13]</span><span>Fred B. Schneider. Implementing fault-tolerant services using the state machine approach: A tutorial. <em>ACM Computing Surveys</em>, 22(4), 1990.</span></li>
+  <li id="ref-14"><span class="ref-num">[14]</span><span>Biao Sun, Ziming Huang, Hanyu Zhao, Wencong Xiao, Xinyi Zhang, Yong Li, and Wei Lin. Llumnix: Dynamic scheduling for large language model serving. In <em>Proceedings of the 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI)</em>, 2024.</span></li>
+  <li id="ref-15"><span class="ref-num">[15]</span><span>Keith Winstein and Hari Balakrishnan. Mosh: An interactive remote shell for mobile clients. In <em>Proceedings of the USENIX Annual Technical Conference (USENIX ATC)</em>, 2012.</span></li>
+  <li id="ref-16"><span class="ref-num">[16]</span><span>Jiayi Yao, Hanchen Li, Yuhan Liu, Siddhant Ray, Yihua Cheng, Qizheng Zhang, Kuntai Du, Shan Lu, and Junchen Jiang. CacheBlend: Fast large language model serving for RAG with cached knowledge fusion. In <em>Proceedings of the Twentieth European Conference on Computer Systems (EuroSys)</em>, 2025.</span></li>
+  <li id="ref-17"><span class="ref-num">[17]</span><span>Yinmin Zhong, Shengyu Liu, Junda Chen, Jianbo Hu, Yibo Zhu, Xuanzhe Liu, Xin Jin, and Hao Zhang. DistServe: Disaggregating prefill and decoding for goodput-optimized large language model serving. In <em>Proceedings of the 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI)</em>, 2024.</span></li>
+</ol>
+
+<h2 id="bibtex" data-toc="Citation (BibTeX)">Citation</h2>
+
+<div class="bibtex-box">
+  <button type="button" class="copy-btn" id="copy-bibtex">Copy</button>
+  <pre id="bibtex-code">@misc{ambrosi2026tinylogs,
+  title        = {Tiny Logs, Disposable State: Live Failover for Interactive Peer-to-Peer Workloads},
+  author       = {Ambrosi, Lorenzo Alberto Maria},
+  year         = {2026},
+  month        = dec,
+  howpublished = {Preprint, thundron.dev},
+  url          = {https://thundron.dev/papers/tiny-logs-disposable-state/},
+  note         = {PDF available at https://thundron.dev/papers/tiny-logs-disposable-state.pdf}
+}</pre>
+</div>
+
+<footer class="paper-footer">
+  <a href="/papers/">&larr; Back to Papers</a>
+  <a href="/papers/tiny-logs-disposable-state.pdf">Download PDF (8 pages)</a>
+</footer>

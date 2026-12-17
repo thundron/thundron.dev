@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Papers
-description: Preprints and technical write-ups on distributed systems, peer-to-peer runtimes, and low-level engineering.
+description: Technical papers and preprints on distributed systems and peer-to-peer runtimes.
 permalink: /papers/
 ---
 
@@ -9,6 +9,8 @@ permalink: /papers/
 
 2026 Dec 17 - [**Tiny Logs, Disposable State: Live Failover for Interactive Peer-to-Peer Workloads**](/papers/tiny-logs-disposable-state/)
 
-How two unrelated side projects (35 Hz remote Freedoom rendering in **DoomSwarm** and P2P LLM serving in **swarm-inference**) ended up with the same failover design: replicate a 4–26 byte transition log across a quorum, treat framebuffers and KV caches as disposable, and keep clients out of server roles. I benchmarked both in single-host Docker/`tc netem` sweeps and across eight physical hosts on three continents over public HyperDHT.
+Lorenzo Alberto Maria Ambrosi · Preprint (8 pages)
 
-[PDF (8 pages)](/papers/tiny-logs-disposable-state.pdf) · [Summary & BibTeX](/papers/tiny-logs-disposable-state/) · [DoomSwarm Repo](https://github.com/thundron/doom-distributed-rendering) · [swarm-inference Repo](https://github.com/thundron/swarm-inference)
+Separating a tiny quorum-replicated transition log (9–26 B/tic in DoomSwarm; 4 B/token in swarm-inference) from 2,500× to 118,000× larger disposable execution state enables live failover across worker, gateway, and voter kills without a single coordinator or critical-path state migration. Evaluated under single-host Docker/`tc netem` emulation and across eight physical hosts on three continents over public HyperDHT.
+
+[Web Paper (HTML)](/papers/tiny-logs-disposable-state/) · [PDF (8 pages)](/papers/tiny-logs-disposable-state.pdf) · [DoomSwarm Code](https://github.com/thundron/doom-distributed-rendering) · [swarm-inference Code](https://github.com/thundron/swarm-inference)

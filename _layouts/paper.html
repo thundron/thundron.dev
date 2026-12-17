@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="{{ page.lang | default: site.lang | default: "en-US" }}">
+  <head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    {% if page.citation_title %}
+    <meta name="citation_title" content="{{ page.citation_title | escape }}">
+    <meta name="citation_author" content="{{ page.citation_author | escape }}">
+    <meta name="citation_publication_date" content="{{ page.citation_date | escape }}">
+    {% if page.citation_online_date %}
+    <meta name="citation_online_date" content="{{ page.citation_online_date | escape }}">
+    {% endif %}
+    {% if page.citation_pdf_url %}
+    <meta name="citation_pdf_url" content="{{ page.citation_pdf_url | escape }}">
+    {% endif %}
+    {% endif %}
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
+
+    <script defer data-domain="thundron.dev" src="https://plausible.io/js/script.js"></script>
+    <script src="https://cdn.metricalp.com/event/metricalp.js" data-tid="mam177" defer></script>
+
+    {% seo %}
+
+    <style>
+      :root {
+        --bg: #ffffff;
+        --text: #1b1f23;
+        --muted: #57606a;
+        --rule: #d8dee4;
+        --rule-strong: #1b1f23;
+        --surface: #f7f8fa;
+        --accent: #1a4f8b;
+        --accent-hover: #0e3562;
+        --serif: 'Source Serif 4', 'Iowan Old Style', Georgia, Cambria, 'Times New Roman', serif;
+        --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+
+      * { box-sizing: border-box; }
+
+      html {
+        scroll-behavior: smooth;
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      body {
+        margin: 0;
+        font-family: var(--serif);
+        font-size: 17.5px;
+        line-height: 1.66;
+        color: var(--text);
+        background: var(--bg);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .site-topbar {
+        border-bottom: 1px solid var(--rule);
+        font-family: var(--sans);
+        font-size: 14px;
+        background: #ffffff;
+      }
+
+      .site-topbar-inner {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 0.75rem 1.5rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 1rem;
+      }
+
+      .site-brand {
+        font-family: var(--mono);
+        font-weight: 500;
+        color: var(--text);
+        text-decoration: none;
+      }
+
+      .site-nav a {
+        color: var(--muted);
+        text-decoration: none;
+        margin-left: 1.1rem;
+      }
+
+      .site-nav a:hover,
+      .site-nav a.active {
+        color: var(--text);
+      }
+
+      .paper-shell {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 2.5rem 1.5rem 5rem;
+        display: grid;
+        grid-template-columns: 205px minmax(0, 740px);
+        gap: 3rem;
+        align-items: start;
+      }
+
+      .paper-toc {
+        position: sticky;
+        top: 1.75rem;
+        font-family: var(--sans);
+        font-size: 13px;
+        line-height: 1.45;
+        color: var(--muted);
+        border-right: 1px solid var(--rule);
+        padding-right: 1.15rem;
+      }
+
+      .paper-toc-title {
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        margin: 0 0 0.65rem;
+      }
+
+      .paper-toc ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+
+      .paper-toc li {
+        margin: 0.35rem 0;
+      }
+
+      .paper-toc a {
+        color: var(--muted);
+        text-decoration: none;
+        display: block;
+      }
+
+      .paper-toc a:hover,
+      .paper-toc a.active {
+        color: var(--accent);
+        font-weight: 500;
+      }
+
+      .paper-article {
+        min-width: 0;
+      }
+
+      .paper-header {
+        text-align: center;
+        padding-bottom: 1.75rem;
+        margin-bottom: 1.75rem;
+        border-bottom: 1px solid var(--rule);
+      }
+
+      .paper-kicker {
+        font-family: var(--sans);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+        margin: 0 0 0.75rem;
+      }
+
+      .paper-title {
+        font-family: var(--serif);
+        font-size: 2.05rem;
+        line-height: 1.2;
+        font-weight: 700;
+        margin: 0 0 1rem;
+        color: var(--text);
+        letter-spacing: -0.01em;
+      }
+
+      .paper-author {
+        font-family: var(--serif);
+        font-size: 1.05rem;
+        margin: 0 0 0.25rem;
+      }
+
+      .paper-affil {
+        font-family: var(--sans);
+        font-size: 13.5px;
+        color: var(--muted);
+        margin: 0 0 1.25rem;
+      }
+
+      .paper-affil a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+
+      .paper-affil a:hover {
+        text-decoration: underline;
+      }
+
+      .paper-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.55rem;
+        font-family: var(--sans);
+        font-size: 13.5px;
+      }
+
+      .paper-btn {
+        display: inline-block;
+        padding: 0.42rem 0.9rem;
+        border: 1px solid var(--rule);
+        border-radius: 4px;
+        background: var(--surface);
+        color: var(--text);
+        text-decoration: none;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .paper-btn:hover {
+        background: #eef1f5;
+        border-color: #b7c0ca;
+      }
+
+      .paper-btn-primary {
+        background: var(--text);
+        border-color: var(--text);
+        color: #ffffff;
+      }
+
+      .paper-btn-primary:hover {
+        background: #32383f;
+        border-color: #32383f;
+        color: #ffffff;
+      }
+
+      .paper-abstract {
+        background: var(--surface);
+        border-top: 2px solid var(--rule-strong);
+        border-bottom: 1px solid var(--rule);
+        padding: 1.25rem 1.5rem;
+        margin: 0 0 2.25rem;
+        font-size: 0.96rem;
+      }
+
+      .paper-abstract h2 {
+        font-family: var(--sans);
+        font-size: 12.5px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        margin: 0 0 0.7rem;
+        border: none;
+        padding: 0;
+      }
+
+      .paper-abstract p:last-child {
+        margin-bottom: 0;
+      }
+
+      .paper-article h2 {
+        font-family: var(--serif);
+        font-size: 1.45rem;
+        font-weight: 700;
+        line-height: 1.3;
+        margin: 2.35rem 0 0.85rem;
+        padding-bottom: 0.3rem;
+        border-bottom: 1px solid var(--rule);
+        scroll-margin-top: 1.25rem;
+      }
+
+      .paper-article h3 {
+        font-family: var(--serif);
+        font-size: 1.15rem;
+        font-weight: 700;
+        line-height: 1.35;
+        margin: 1.75rem 0 0.6rem;
+        scroll-margin-top: 1.25rem;
+      }
+
+      .paper-article p {
+        margin: 0 0 1rem;
+        text-align: left;
+      }
+
+      .paper-article a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+
+      .paper-article a:hover {
+        text-decoration: underline;
+        color: var(--accent-hover);
+      }
+
+      .paper-article ul,
+      .paper-article ol {
+        margin: 0 0 1.1rem;
+        padding-left: 1.5rem;
+      }
+
+      .paper-article li {
+        margin-bottom: 0.45rem;
+      }
+
+      .paper-article code {
+        font-family: var(--mono);
+        font-size: 0.84em;
+        background: #f3f5f8;
+        padding: 0.1em 0.32em;
+        border-radius: 3px;
+      }
+
+      .sc {
+        font-variant-caps: small-caps;
+        letter-spacing: 0.02em;
+      }
+
+      .cite {
+        font-family: var(--sans);
+        font-size: 0.86em;
+        white-space: nowrap;
+      }
+
+      .lead-in {
+        font-weight: 700;
+      }
+
+      .paper-figure {
+        margin: 1.75rem 0;
+        padding: 0.9rem;
+        border: 1px solid var(--rule);
+        border-radius: 4px;
+        background: #ffffff;
+      }
+
+      .paper-figure img {
+        display: block;
+        max-width: 100%;
+        height: auto;
+        margin: 0 auto;
+      }
+
+      .paper-figure figcaption {
+        font-family: var(--sans);
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: #363d45;
+        margin-top: 0.8rem;
+        padding-top: 0.65rem;
+        border-top: 1px solid #eceff3;
+      }
+
+      .paper-figure.web-companion {
+        background: var(--surface);
+        border-color: #c5d0dc;
+      }
+
+      .web-badge {
+        display: inline-block;
+        font-family: var(--sans);
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--accent);
+        background: #e8f0fa;
+        padding: 0.15rem 0.45rem;
+        border-radius: 3px;
+        margin-right: 0.4rem;
+        vertical-align: 1px;
+      }
+
+      .paper-table-wrap {
+        margin: 1.75rem 0;
+        overflow-x: auto;
+      }
+
+      table.booktabs {
+        width: 100%;
+        border-collapse: collapse;
+        font-family: var(--sans);
+        font-size: 13.5px;
+        line-height: 1.45;
+        border-top: 2px solid var(--rule-strong);
+        border-bottom: 2px solid var(--rule-strong);
+      }
+
+      table.booktabs th,
+      table.booktabs td {
+        padding: 0.45rem 0.6rem;
+        text-align: left;
+        vertical-align: top;
+      }
+
+      table.booktabs thead th {
+        font-weight: 600;
+        border-bottom: 1px solid var(--rule-strong);
+        background: #fafbfc;
+      }
+
+      table.booktabs tr.group-row td {
+        font-style: italic;
+        color: #363d45;
+        background: #f8f9fb;
+        border-top: 1px solid var(--rule);
+        padding-top: 0.55rem;
+      }
+
+      table.booktabs td.num,
+      table.booktabs th.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+
+      table.booktabs td.center,
+      table.booktabs th.center {
+        text-align: center;
+        white-space: nowrap;
+      }
+
+      table.booktabs td.indent {
+        padding-left: 1.4rem;
+      }
+
+      .table-caption {
+        font-family: var(--sans);
+        font-size: 13.5px;
+        line-height: 1.5;
+        color: #363d45;
+        margin-top: 0.6rem;
+      }
+
+      .footnote {
+        font-family: var(--sans);
+        font-size: 13px;
+        color: var(--muted);
+        border-left: 2px solid var(--rule);
+        padding-left: 0.85rem;
+        margin: 0.5rem 0 1.25rem;
+      }
+
+      ol.references {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        font-size: 14.5px;
+        line-height: 1.55;
+      }
+
+      ol.references li {
+        display: grid;
+        grid-template-columns: 2.3rem 1fr;
+        gap: 0.35rem;
+        margin-bottom: 0.55rem;
+        padding: 0.2rem 0.35rem;
+        border-radius: 3px;
+        scroll-margin-top: 1.5rem;
+      }
+
+      ol.references li:target {
+        background: #fff7d1;
+      }
+
+      .ref-num {
+        font-family: var(--sans);
+        font-size: 13px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .bibtex-box {
+        position: relative;
+        margin: 1rem 0 2rem;
+      }
+
+      .bibtex-box pre {
+        margin: 0;
+        padding: 1rem 1.15rem;
+        background: var(--surface);
+        border: 1px solid var(--rule);
+        border-radius: 4px;
+        font-family: var(--mono);
+        font-size: 13px;
+        line-height: 1.5;
+        overflow-x: auto;
+      }
+
+      .copy-btn {
+        position: absolute;
+        top: 0.55rem;
+        right: 0.55rem;
+        font-family: var(--sans);
+        font-size: 12px;
+        padding: 0.25rem 0.6rem;
+        border: 1px solid var(--rule);
+        border-radius: 4px;
+        background: #ffffff;
+        color: var(--text);
+        cursor: pointer;
+      }
+
+      .copy-btn:hover {
+        background: #eef1f5;
+      }
+
+      .paper-footer {
+        margin-top: 3rem;
+        padding-top: 1.25rem;
+        border-top: 1px solid var(--rule);
+        font-family: var(--sans);
+        font-size: 14px;
+        color: var(--muted);
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+      }
+
+      @media (max-width: 1100px) {
+        .paper-shell {
+          grid-template-columns: minmax(0, 740px);
+          justify-content: center;
+          padding-top: 1.75rem;
+        }
+        .paper-toc {
+          display: none;
+        }
+      }
+
+      @media (max-width: 640px) {
+        body { font-size: 16.5px; }
+        .paper-title { font-size: 1.65rem; }
+        .paper-abstract { padding: 1rem 1.1rem; }
+        .paper-figure { padding: 0.6rem; }
+      }
+
+      @media print {
+        .site-topbar, .paper-toc, .paper-actions, .copy-btn, .paper-footer { display: none !important; }
+        .paper-shell { display: block; padding: 0; max-width: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site-topbar">
+      <div class="site-topbar-inner">
+        <a class="site-brand" href="/">thundron.dev</a>
+        <nav class="site-nav">
+          <a href="/">About</a>
+          <a href="/papers/" class="active">Papers</a>
+          <a href="/notes">Notes</a>
+        </nav>
+      </div>
+    </header>
+
+    <div class="paper-shell">
+      <aside class="paper-toc" aria-label="Table of contents">
+        <div class="paper-toc-title">Contents</div>
+        <ol id="toc-list"></ol>
+      </aside>
+
+      <main class="paper-article">
+        {{ content }}
+      </main>
+    </div>
+
+    <script>
+      (function () {
+        var toc = document.getElementById('toc-list');
+        var headings = document.querySelectorAll('.paper-article h2[id]');
+        if (toc && headings.length) {
+          headings.forEach(function (h) {
+            var li = document.createElement('li');
+            var a = document.createElement('a');
+            a.href = '#' + h.id;
+            a.textContent = h.getAttribute('data-toc') || h.textContent;
+            li.appendChild(a);
+            toc.appendChild(li);
+          });
+        }
+        var copyBtn = document.getElementById('copy-bibtex');
+        var bibPre = document.getElementById('bibtex-code');
+        if (copyBtn && bibPre && navigator.clipboard) {
+          copyBtn.addEventListener('click', function () {
+            navigator.clipboard.writeText(bibPre.textContent.trim()).then(function () {
+              copyBtn.textContent = 'Copied';
+              setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1800);
+            });
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>
