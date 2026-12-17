@@ -11,7 +11,7 @@ permalink: /papers/
 </header>
 
 <article class="paper-entry">
-  <p class="paper-entry-meta">Preprint &middot; December 2026 &middot; 9 pages</p>
+  <p class="paper-entry-meta">Preprint &middot; December 2026 &middot; 10 pages</p>
   <h2 class="paper-entry-title">
     <a href="/papers/tiny-logs-disposable-state/">Tiny Logs, Disposable State: Designing Interactive Systems for Distributed Topologies</a>
   </h2>
@@ -21,7 +21,7 @@ permalink: /papers/
   </p>
   <div class="entry-actions">
     <a class="btn btn-primary" href="/papers/tiny-logs-disposable-state/">Read Web Paper</a>
-    <a class="btn" href="/papers/tiny-logs-disposable-state.pdf">Download PDF (9 pages)</a>
+    <a class="btn" href="/papers/tiny-logs-disposable-state.pdf">Download PDF (10 pages)</a>
     <a class="btn" href="https://github.com/thundron/doom-distributed-rendering" target="_blank" rel="noopener">DoomSwarm Code</a>
     <a class="btn" href="https://github.com/thundron/swarm-inference" target="_blank" rel="noopener">swarm-inference Code</a>
   </div>
