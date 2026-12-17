@@ -14,7 +14,7 @@
 
 # Papers
 
-2026 Dec 17 - [Tiny Logs, Disposable State: Live Failover for Interactive Peer-to-Peer Workloads](/papers/tiny-logs-disposable-state/) ([PDF](/papers/tiny-logs-disposable-state.pdf))
+2026 Dec 17 - [Tiny Logs, Disposable State: Designing Interactive Systems for Distributed Topologies](/papers/tiny-logs-disposable-state/) ([PDF](/papers/tiny-logs-disposable-state.pdf))
 
 # Experiments
 [Solar System Model](/solar-system.html)
