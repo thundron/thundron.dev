@@ -12,6 +12,10 @@
 <form action="https://donate.stripe.com/14kdRBfCL08U4la144"><input type="submit" style="background:lightgreen;border:none;border-radius:20px;padding:4px 10px;" value="Donate a slice of pizza"/></form>
 </div>
 
+# Papers
+
+2026 Dec 17 - [Tiny Logs, Disposable State: Live Failover for Interactive Peer-to-Peer Workloads](/papers/tiny-logs-disposable-state/) ([PDF](/papers/tiny-logs-disposable-state.pdf))
+
 # Experiments
 [Solar System Model](/solar-system.html)
 

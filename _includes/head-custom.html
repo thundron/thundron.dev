@@ -1,1 +1,61 @@
-<!-- Add custom head content here -->
+{% if page.citation_title %}
+<meta name="citation_title" content="{{ page.citation_title | escape }}">
+<meta name="citation_author" content="{{ page.citation_author | escape }}">
+<meta name="citation_publication_date" content="{{ page.citation_date | escape }}">
+{% if page.citation_pdf_url %}
+<meta name="citation_pdf_url" content="{{ page.citation_pdf_url | escape }}">
+{% endif %}
+{% if page.citation_online_date %}
+<meta name="citation_online_date" content="{{ page.citation_online_date | escape }}">
+{% endif %}
+{% endif %}
+<style>
+  .paper-meta {
+    color: #57606a;
+    margin-top: -0.4em;
+    margin-bottom: 1em;
+    line-height: 1.4;
+  }
+  .paper-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 1rem 0 1.5rem;
+  }
+  .paper-btn {
+    display: inline-block;
+    padding: 0.35rem 0.85rem;
+    border: 1px solid #24292f;
+    border-radius: 4px;
+    text-decoration: none !important;
+    color: #24292f !important;
+    background: #f6f8fa;
+    font-size: 0.95em;
+  }
+  .paper-btn:hover {
+    background: #eaeef2;
+  }
+  .paper-btn-primary {
+    background: #24292f;
+    color: #ffffff !important;
+  }
+  .paper-btn-primary:hover {
+    background: #3c444d;
+  }
+  .paper-figure {
+    margin: 1.5rem 0;
+    text-align: center;
+  }
+  .paper-figure img {
+    max-width: 100%;
+    height: auto;
+    border: 1px solid #d0d7de;
+    border-radius: 4px;
+  }
+  .paper-figcaption {
+    font-size: 0.85em;
+    color: #57606a;
+    margin-top: 0.5rem;
+    text-align: left;
+  }
+</style>
