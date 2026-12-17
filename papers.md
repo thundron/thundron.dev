@@ -17,7 +17,7 @@ permalink: /papers/
   </h2>
   <p class="paper-entry-authors">Lorenzo Alberto Maria Ambrosi</p>
   <p class="paper-entry-summary">
-    Separating a tiny quorum-replicated transition log (9&ndash;26 B/tic in DoomSwarm; 256 B&ndash;6.1 KB of 4 B token IDs in <code>swarm-inference</code>) from 2,500&times; to 118,000&times; larger disposable runtime state keeps interactive workloads responsive and fault-tolerant across heterogeneous P2P topologies without a single coordinator or continuous state mirroring. We evaluate both systems under single-host Docker/<code>tc netem</code> emulation and across eight physical hosts on three continents over public HyperDHT.
+    Separating a tiny quorum-replicated transition log (9&ndash;26 B/tic in DoomSwarm, 256 B&ndash;6.1 KB of 4 B token IDs in <code>swarm-inference</code>) from 2,500&times; to 118,000&times; larger per-session disposable state keeps interactive workloads responsive and fault-tolerant across heterogeneous P2P topologies without a single coordinator or continuous state mirroring. We evaluate both systems under single-host Docker/<code>tc netem</code> emulation and across eight physical hosts on three continents over public HyperDHT.
   </p>
   <div class="entry-actions">
     <a class="btn btn-primary" href="/papers/tiny-logs-disposable-state/">Read Web Paper</a>
